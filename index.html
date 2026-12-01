@@ -235,74 +235,102 @@
   function getConfig(){ try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}')}catch{return {}} }
   function saveConfig(config){ localStorage.setItem(STORAGE_KEY,JSON.stringify(config)); }
   function apiUrl(){ return getConfig().url||''; }
-  async function apiRequest(method='GET', payload=null){async function apiRequest(method='GET', payload=null) {
-  const cfg = getConfig();
+  function wait(ms){ return new Promise(resolve=>setTimeout(resolve,ms)); }
 
-  if (!cfg.url || !cfg.key) {
-    throw new Error('Enter Apps Script URL and secret key.');
+  async function getTrackerData(){
+    const cfg=getConfig();
+    let url=cfg.url;
+    url += (url.includes('?')?'&':'?')+'key='+encodeURIComponent(cfg.key)+'&ts='+Date.now();
+    let response;
+    try{
+      response=await fetch(url,{
+        method:'GET',
+        redirect:'follow',
+        cache:'no-store'
+      });
+    }catch(error){
+      throw new Error('Could not read Google Sheets data. Check the Apps Script URL, deployment access and internet connection. '+error.message);
+    }
+    const raw=await response.text();
+    let data;
+    try{
+      data=JSON.parse(raw);
+    }catch(error){
+      throw new Error('Google Apps Script did not return valid JSON. Check that the URL ends in /exec and that the web app is deployed.');
+    }
+    if(!response.ok) throw new Error((data&&data.error)||`Read request failed (${response.status}).`);
+    if(data&&data.error) throw new Error(data.error);
+    return data;
   }
 
-  let url = cfg.url;
-
-  if (method === 'POST') {
-    try {
-      // Send a simple POST without waiting to read
-      // the cross-origin Apps Script response.
-      await fetch(url, {
-        method: 'POST',
-        mode: 'no-cors',
-        redirect: 'follow',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8'
-        },
-        body: JSON.stringify({
-          ...payload,
-          key: cfg.key
-        })
-      });
-
-      // Read the updated data separately using GET.
-      return await apiRequest('GET');
-
-    } catch (error) {
-      throw new Error(
-        'Save request failed. Check Apps Script deployment and connection.'
+  function postIsVisible(data,payload){
+    if(!data||!payload) return false;
+    const item=payload.data||{};
+    if(payload.action==='start'){
+      return data.start &&
+        String(data.start.date||'')===String(item.date||'') &&
+        Math.abs(number(data.start.cash)-number(item.cash))<0.001 &&
+        Math.abs(number(data.start.upi)-number(item.upi))<0.001;
+    }
+    if(payload.action==='tx'){
+      return Array.isArray(data.rows) && data.rows.some(row=>
+        String(row.date||'')===String(item.date||'') &&
+        String(row.type||'')===String(item.type||'') &&
+        String(row.category||'')===String(item.category||'') &&
+        Math.abs(number(row.amount)-number(item.amount))<0.001 &&
+        String(row.mode||'').toLowerCase()===String(item.mode||'').toLowerCase() &&
+        String(row.description||'')===String(item.description||'')
       );
     }
+    if(payload.action==='transfer'){
+      const from=item.kind==='withdraw'?'UPI':'Cash';
+      const to=item.kind==='withdraw'?'Cash':'UPI';
+      return Array.isArray(data.transfers) && data.transfers.some(row=>
+        String(row.date||'')===String(item.date||'') &&
+        String(row.from||'')===from &&
+        String(row.to||'')===to &&
+        Math.abs(number(row.amount)-number(item.amount))<0.001 &&
+        String(row.note||'')===String(item.note||'')
+      );
+    }
+    return false;
   }
 
-  url += (url.includes('?') ? '&' : '?') +
-    'key=' + encodeURIComponent(cfg.key) +
-    '&ts=' + Date.now();
+  async function apiRequest(method='GET', payload=null){
+    const cfg=getConfig();
+    if(!cfg.url||!cfg.key) throw new Error('Set the Apps Script URL and secret key in Settings first.');
+    if(method==='GET') return getTrackerData();
 
-  let response;
+    // Apps Script ContentService redirects POST responses to a different host.
+    // A normal cross-origin fetch can therefore be blocked by browser CORS even
+    // though doPost executes successfully. Send a simple text/plain no-cors POST,
+    // then verify the saved result by reading the sheet again through GET.
+    if(method!=='POST') throw new Error('Unsupported API method: '+method);
 
-  try {
-    response = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      cache: 'no-store'
-    });
-  } catch (error) {
-    throw new Error('Could not reach Google Apps Script.');
-  }
+    const requestBody={...payload,key:cfg.key};
+    try{
+      await fetch(cfg.url,{
+        method:'POST',
+        mode:'no-cors',
+        redirect:'follow',
+        cache:'no-store',
+        headers:{'Content-Type':'text/plain;charset=UTF-8'},
+        body:JSON.stringify(requestBody)
+      });
+    }catch(error){
+      throw new Error('Could not send the save request to Google Apps Script. Check the URL and internet connection. '+error.message);
+    }
 
-  const raw = await response.text();
-  let data;
+    // The no-cors response is intentionally unreadable. Confirm the write by
+    // polling the GET endpoint rather than assuming that the POST succeeded.
+    let latest=null;
+    for(let attempt=0;attempt<6;attempt++){
+      if(attempt>0) await wait(500);
+      latest=await getTrackerData();
+      if(postIsVisible(latest,payload)) return latest;
+    }
 
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error('API did not return valid JSON.');
-  }
-
-  if (data && data.error) {
-    throw new Error(data.error);
-  }
-
-  return data;
-}
+    throw new Error('The save request was sent, but the updated record was not found in Google Sheets. Check Apps Script → Executions for a doPost error, then refresh before trying again to avoid duplicate entries.');
   }
   async function connectAndLoad(showToast=true){
     if(state.loading) return; state.loading=true; $('connectButton').disabled=true; $('refreshButton').disabled=true;
