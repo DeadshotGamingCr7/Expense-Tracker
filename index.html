@@ -382,7 +382,7 @@
     makeChart('incomeExpenseChart',{type:'bar',data:{labels:['Income','Expenses'],datasets:[{data:[income,expense],backgroundColor:['#25845c','#c34b43'],borderRadius:7,maxBarThickness:58}]},options:{...chartBase,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>money(c.raw)}}},scales:{x:{grid:{display:false},ticks:{color:'#aab7b1'}},y:{beginAtZero:true,grid:{color:'#303a3f'},ticks:{color:'#aab7b1',callback:v=>money(v),font:{size:10}}}}}});
     const upi=sum(M.filter(r=>r.type==='Expense'&&r.mode!=='cash'),r=>r.amount),cash=sum(M.filter(r=>r.type==='Expense'&&r.mode==='cash'),r=>r.amount);
     makeChart('modeChart',{type:'doughnut',data:{labels:['UPI / Bank','Cash'],datasets:[{data:[upi,cash],backgroundColor:['#347da0','#d49a45'],borderWidth:0,hoverOffset:4}]},options:{...chartBase,cutout:'70%',plugins:{legend:{position:'bottom',labels:{color:'#aab7b1',usePointStyle:true,boxWidth:8,padding:18,font:{size:10}}},tooltip:{callbacks:{label:c=>`${c.label}: ${money(c.raw)}`}}}}});
-    const recent=L.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,7);
+    const recent=L.slice().reverse().slice(0,7);
     $('recentRows').innerHTML=recent.length?recent.map(r=>`<tr><td>${dateLabel(r.date)}</td><td>${escapeHtml(r.description||r.category||'—')}</td><td>${escapeHtml(r.category||'—')}</td><td><span class="pill ${r.mode==='cash'?'cash':'upi'}">${r.mode==='cash'?'Cash':'UPI'}</span></td><td style="text-align:right" class="amount ${r.type==='Income'?'positive':'negative'}">${r.type==='Income'?'+':'−'}${money(r.amount)}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">No transactions from the tracking start date.</td></tr>';
     const categories={};M.filter(r=>r.type==='Expense').forEach(r=>categories[r.category||'Uncategorised']=(categories[r.category||'Uncategorised']||0)+r.amount);
     const top=Object.entries(categories).sort((a,b)=>b[1]-a[1]).slice(0,6),max=top[0]?.[1]||1;
@@ -390,14 +390,14 @@
   }
   function renderTransactions(){
     const q=$('txSearch').value.trim().toLowerCase(), type=$('txFilterType').value, mode=$('txFilterMode').value;
-    const filtered=liveRows().slice().sort((a,b)=>b.date.localeCompare(a.date)).filter(r=>{
+    const filtered=liveRows().slice().reverse().filter(r=>{
       const typeOk=type==='all'||r.type===type;
       return typeOk&&(mode==='all'||r.mode===mode)&&(!q||`${r.description||''} ${r.category||''} ${r.type||''}`.toLowerCase().includes(q));
     });
     $('transactionCount').textContent=`${filtered.length} ${filtered.length===1?'entry':'entries'} shown`;
     $('transactionRows').innerHTML=filtered.length?filtered.map(r=>`<tr><td>${dateLabel(r.date)}</td><td><span class="pill ${r.type==='Income'?'income':'expense'}">${r.type}</span></td><td>${escapeHtml(r.description||'—')}</td><td>${escapeHtml(r.category||'—')}</td><td><span class="pill ${r.mode==='cash'?'cash':'upi'}">${r.mode==='cash'?'Cash':'UPI'}</span></td><td style="text-align:right" class="amount ${r.type==='Income'?'positive':'negative'}">${r.type==='Income'?'+':'−'}${money(r.amount)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty">No matching transactions.</td></tr>';
   }
-  function renderTransfers(){const list=liveTransfers().slice().sort((a,b)=>b.date.localeCompare(a.date));$('transferRows').innerHTML=list.length?list.map(t=>`<tr><td>${dateLabel(t.date)}</td><td><span class="pill ${t.from==='Cash'?'cash':'upi'}">${escapeHtml(t.from)}</span></td><td><span class="pill ${t.to==='Cash'?'cash':'upi'}">${escapeHtml(t.to)}</span></td><td>${escapeHtml(t.note||'—')}</td><td style="text-align:right" class="amount">${money(t.amount)}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">No transfers recorded.</td></tr>';}
+  function renderTransfers(){const list=liveTransfers().slice().reverse();$('transferRows').innerHTML=list.length?list.map(t=>`<tr><td>${dateLabel(t.date)}</td><td><span class="pill ${t.from==='Cash'?'cash':'upi'}">${escapeHtml(t.from)}</span></td><td><span class="pill ${t.to==='Cash'?'cash':'upi'}">${escapeHtml(t.to)}</span></td><td>${escapeHtml(t.note||'—')}</td><td style="text-align:right" class="amount">${money(t.amount)}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">No transfers recorded.</td></tr>';}
   function renderReports(){const data=periodRows($('reportPeriod').value),expenses=data.filter(r=>r.type==='Expense'),income=sum(data.filter(r=>r.type==='Income'),r=>r.amount),expense=sum(expenses,r=>r.amount),net=income-expense;
     $('reportIncome').textContent=money(income);$('reportExpense').textContent=money(expense);$('reportNet').textContent=money(net);$('reportNet').className='stat-value '+(net>=0?'positive':'negative');$('reportCount').textContent=data.length.toLocaleString('en-IN');
     const cats={};expenses.forEach(r=>cats[r.category||'Uncategorised']=(cats[r.category||'Uncategorised']||0)+r.amount);const sorted=Object.entries(cats).sort((a,b)=>b[1]-a[1]).slice(0,10);
